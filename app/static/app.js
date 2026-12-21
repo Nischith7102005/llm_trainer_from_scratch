@@ -190,7 +190,8 @@ function renderChart() {
 function updateHardware() {
   const h = state.hardware, e = state.execution || {backend:'cpu',cpu_threads:1,batch_size:state.config.batch_size,precision:'fp32',recommended_preset:'tiny'}, cpu = h.cpu_info || {}, memory = h.memory || {};
   const set = (selector, value) => $$(selector).forEach(el => { if (el.textContent !== value) el.textContent = value; });
-  const gpu = h.gpus?.length ? h.gpus.map(g => `${g.name}${g.total ? ` · ${g.available == null ? bytes(g.total) : `${bytes(g.available)} free / ${bytes(g.total)}`}` : ''}`).join(' / ') : h.mps ? 'Apple Silicon (shared memory)' : 'Not detected — CPU training is available.';
+  const blocked = !h.cuda && !h.mps && h.nvidia_driver?.gpus?.length ? h.nvidia_driver.gpus.join(' / ') : null;
+  const gpu = h.gpus?.length ? h.gpus.map(g => `${g.name}${g.total ? ` · ${g.available == null ? bytes(g.total) : `${bytes(g.available)} free / ${bytes(g.total)}`}` : ''}`).join(' / ') : h.mps ? 'Apple Silicon (shared memory)' : blocked ? `${blocked} — found by the NVIDIA driver, but not usable by this PyTorch build (${h.torch?.version || 'unknown'}).` : 'Not detected — CPU training is available.';
   const cores = `${number(cpu.available_cores || 1)} available${cpu.logical_cores ? ` / ${number(cpu.logical_cores)} logical` : ''}${cpu.physical_cores ? ` · ${number(cpu.physical_cores)} physical` : ''}${cpu.quota ? ` · quota ${cpu.quota.toFixed(2)}` : ''}`;
   const ram = memory.total ? `${memory.available == null ? '' : `${bytes(memory.available)} available / `}${bytes(memory.total)} total${memory.limit ? ' · container limit' : ''}` : 'Not available';
   const device = e.backend === 'cuda' ? `CUDA${e.gpu_index == null ? '' : `:${e.gpu_index}`}` : e.backend === 'mps' ? 'Apple MPS' : 'CPU';
@@ -198,7 +199,7 @@ function updateHardware() {
   const plan = `${device} · ${e.cpu_threads} CPU thread${e.cpu_threads === 1 ? '' : 's'} · batch ${e.batch_size}${e.automatic_batch ? ' (auto)' : ''}${accumulation} · ${(e.precision || 'fp32').toUpperCase()}`;
   const recommended = e.recommended_preset || 'tiny';
   const recommendation = `${recommended[0].toUpperCase() + recommended.slice(1)} is recommended for this hardware.`;
-  const summary = `CPU: ${cpu.available_cores || 1} core${cpu.available_cores === 1 ? '' : 's'}${memory.available ? ` · ${bytes(memory.available)} RAM` : ''} · ${h.cuda ? `GPU: ${(h.gpus || []).find(g => g.index === h.gpu_index)?.name || 'CUDA'}` : h.mps ? 'GPU: Apple Silicon' : 'No GPU detected'}`;
+  const summary = `CPU: ${cpu.available_cores || 1} core${cpu.available_cores === 1 ? '' : 's'}${memory.available ? ` · ${bytes(memory.available)} RAM` : ''} · ${h.cuda ? `GPU: ${(h.gpus || []).find(g => g.index === h.gpu_index)?.name || 'CUDA'}` : h.mps ? 'GPU: Apple Silicon' : blocked ? 'GPU found but not usable yet' : 'No GPU detected'}`;
   set('[data-hardware-summary-text]', summary);
   set('[data-hardware-cpu]', `${cpu.name || 'CPU'}${cpu.architecture ? ` · ${cpu.architecture}` : ''}`);
   set('[data-hardware-cores]', cores);
@@ -206,7 +207,8 @@ function updateHardware() {
   set('[data-hardware-gpu]', gpu);
   set('[data-hardware-plan]', plan);
   set('[data-hardware-recommendation]', recommendation);
-  set('[data-hardware-note]', e.note || 'Auto prefers CUDA, then Apple MPS, then CPU. A GPU is optional; low-memory systems use smaller batches.');
+  set('[data-hardware-note]', e.note || h.hint || 'Auto prefers CUDA, then Apple MPS, then CPU. A GPU is optional; low-memory systems use smaller batches.');
+  $$('[data-hardware-note]').forEach(el => el.classList.toggle('warning', Boolean(h.hint && !e.note)));
   $$('[data-hardware-summary]').forEach(el => { el.title = `${cpu.name || 'CPU'} · ${cores} · ${ram} · ${gpu} · ${plan}`; });
   $$('[data-hardware]').forEach(el => { if (el.textContent !== h.name) el.textContent = h.name; });
 }

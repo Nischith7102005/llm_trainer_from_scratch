@@ -4,7 +4,7 @@ Forge is a localhost web app that trains a small language model from **random we
 
 ## Run locally
 
-Requirements: a 64-bit **Python 3.10–3.15** (3.12 or 3.13 recommended), internet access for the first run, and free disk space for PyTorch: about 1 GB on Windows and macOS, up to 5 GB on Linux where the default PyTorch build bundles CUDA libraries. No GPU is required: Tiny is designed to run on low-end CPUs, and the app reduces batch/cache sizes and CPU threads when resources are limited. CUDA-compatible NVIDIA/ROCm GPUs and Apple Silicon MPS are detected automatically when supported by the installed PyTorch build.
+Requirements: a 64-bit **Python 3.10–3.15** (3.12 or 3.13 recommended), internet access for the first run, and free disk space for PyTorch: about 1 GB on Windows and macOS, up to 5 GB on Linux where the default PyTorch build bundles CUDA libraries, and about 6 GB for the CUDA build on Windows. No GPU is required: Tiny is designed to run on low-end CPUs, and the app reduces batch/cache sizes and CPU threads when resources are limited. NVIDIA GPUs (CUDA) and Apple Silicon (MPS) are used automatically when the installed PyTorch build supports them; see [Using an NVIDIA GPU](#using-an-nvidia-gpu).
 
 One command does everything on every platform: it creates a private `.venv` next to the code, installs the dependencies into it, and starts the server. Later runs start in seconds. No Node.js or frontend build is required.
 
@@ -22,7 +22,7 @@ One command does everything on every platform: it creates a private `.venv` next
    `py run.py` (or `python run.py`) does exactly the same. If Windows Defender Firewall asks whether Python may communicate on networks, either answer is fine: `localhost` always works, allowing it only matters for other devices on your network.
 4. Open **http://localhost:3000**. Press `Ctrl+C` in the window to stop (answer `Y` if asked to terminate the batch job).
 
-If anything goes wrong, the launcher prints what to do next; see [Troubleshooting](#troubleshooting) below.
+If an NVIDIA driver is installed, the first run asks whether to install the CUDA build of PyTorch (about 3 GB to download) so training can use the GPU; press Enter to accept. See [Using an NVIDIA GPU](#using-an-nvidia-gpu) for the details. If anything goes wrong, the launcher prints what to do next; see [Troubleshooting](#troubleshooting) below.
 
 ### macOS and Linux
 
@@ -42,9 +42,23 @@ Open **http://localhost:3000**. To stop, press `Ctrl+C`. `python3 run.py` does t
 ./run.sh --data-dir /path/to/persistent/workspace
 ./run.sh --setup-only                     # install dependencies without starting the server
 ./run.sh --no-venv                        # use the current interpreter (e.g. an activated conda env) instead of .venv
+./run.sh --cuda                           # install the CUDA build of PyTorch for an NVIDIA GPU (Windows: run.bat --cuda)
+./run.sh --no-cuda                        # never offer the CUDA build; keep the PyTorch package from PyPI
+./run.sh --torch-index https://download.pytorch.org/whl/cpu   # install PyTorch from a specific index (here: the small CPU-only build on Linux)
 ```
 
 The default host is `0.0.0.0` so a development preview can reach it. Use `--host 127.0.0.1` if you only want loopback access. Do not expose this unauthenticated app to the public internet. The API documentation is at **http://localhost:3000/docs**. `HOST`, `PORT`, and `FORGE_DATA_DIR` environment variables set the same options.
+
+### Using an NVIDIA GPU
+
+The PyTorch package on PyPI is **CPU-only on Windows**, so a plain `pip install torch` can never see a GPU there: Forge then shows *GPU found but not usable yet* in the Hardware panel together with the command to fix it. The launcher handles this for you:
+
+- On the **first run** on Windows, if an NVIDIA driver is installed (`nvidia-smi` works), the launcher offers the CUDA build from [download.pytorch.org](https://download.pytorch.org/whl/) instead. It picks the newest CUDA version your driver supports that has a build for your Python, downloads about 3 GB (about 6 GB on disk), and checks that PyTorch can actually use the GPU before Forge starts.
+- If Forge is **already installed** with the CPU build, nothing is replaced behind your back: run `run.bat --cuda` (or `./run.sh --cuda`) once to switch. The choice is remembered in `.venv/forge-torch.json`, so later dependency updates keep the CUDA build. `--no-cuda` stops the offer for good; to return to the small CPU-only package, delete `.venv` and run `run.bat --no-cuda`.
+- If the launcher reports that the driver is too old for current PyTorch builds, update it at [nvidia.com/drivers](https://www.nvidia.com/drivers) and run `run.bat --cuda` again. If PyTorch installs but CUDA still cannot be initialized, the Hardware panel says which CUDA version the driver needs to support.
+- On **Linux** the PyPI package already contains CUDA support, so there is nothing to do; on **macOS** Apple Silicon is used through MPS. AMD and Intel GPUs are not supported: Forge trains on the CPU on those machines.
+
+To check by hand: `nvidia-smi` shows the driver and the CUDA version it supports, and `.\.venv\Scripts\python -c "import torch; print(torch.__version__, torch.version.cuda, torch.cuda.is_available())"` prints the installed build (`2.x.x+cpu` is the CPU-only build; `+cu128` and similar are CUDA builds).
 
 ### Manual setup
 
@@ -62,7 +76,7 @@ python3 -m venv .venv                                   # macOS / Linux
 .venv/bin/python run.py
 ```
 
-To start over at any time, delete the `.venv` folder and run the launcher again; your data in `workspace/` is untouched. To use an NVIDIA GPU on Windows, where the PyPI PyTorch build is CPU-only, install the CUDA build into the same environment with the pip command from [pytorch.org](https://pytorch.org/get-started/locally/), run as `.\.venv\Scripts\python -m pip install ...`; the launcher keeps it.
+To start over at any time, delete the `.venv` folder and run the launcher again; your data in `workspace/` is untouched. For an NVIDIA GPU on Windows run `run.bat --cuda`, or install the CUDA build yourself with the pip command from [pytorch.org](https://pytorch.org/get-started/locally/), run as `.\.venv\Scripts\python -m pip install ...`; the launcher keeps whatever PyTorch is installed as long as it satisfies `requirements.txt`.
 
 ## Use it
 
@@ -137,6 +151,10 @@ The launcher checks the Python version and architecture before installing anythi
 | Browser cannot open `http://0.0.0.0:3000` | Browsers refuse that address; use **http://localhost:3000**, which the launcher prints. |
 | Windows Defender Firewall prompt | Allow or cancel: `localhost` works either way. Use `--host 127.0.0.1` to avoid the prompt entirely. |
 | `ensurepip is not available` on Debian/Ubuntu | `sudo apt install python3-venv`, then run `./run.sh` again. |
+| The Hardware panel says **GPU found but not usable yet**, or the activity log warns that the PyTorch build has no CUDA support | PyTorch is the CPU-only build from PyPI, which is all `pip` offers on Windows. Stop Forge and run `run.bat --cuda` (or `./run.sh --cuda`); see [Using an NVIDIA GPU](#using-an-nvidia-gpu). |
+| `PyTorch ... was built for CUDA 12.8, but the NVIDIA driver only supports CUDA 12.6` | The driver is older than the installed PyTorch build. Update it at [nvidia.com/drivers](https://www.nvidia.com/drivers) and restart Forge; no reinstall is needed. |
+| `No NVIDIA driver was found (nvidia-smi is missing)` after `--cuda` | Windows has no NVIDIA driver, or the GPU is AMD/Intel. Install the driver from [nvidia.com/drivers](https://www.nvidia.com/drivers); other GPU brands are not supported and Forge trains on the CPU. |
+| The CUDA install fails with `No matching distribution found for torch` from `download.pytorch.org` | There is no CUDA build for this Python version yet. Use Python 3.12 or 3.13 (`py -3.13 run.py --cuda` after deleting `.venv`), or pass another index with `--torch-index`. |
 | `$'\r': command not found` from `./run.sh` | The script was checked out with Windows line endings. `.gitattributes` prevents this; if you edited the file, save it with LF endings or run `python run.py` directly. |
 
 ## Development and tests
