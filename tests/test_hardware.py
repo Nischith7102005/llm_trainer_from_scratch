@@ -189,3 +189,53 @@ def test_dataset_streams_large_text_and_bounds_image_cache(tmp_path):
         assert len(images.image_cache) <= 1
     x, y, image, tokens = images.batch(0, 1, 64, torch.device('cpu'), compact=True)
     assert x.shape == y.shape == (1, 3) and image.shape == (1, 3, 32, 32) and tokens == 3
+
+
+NVIDIA_SMI = """==============NVSMI LOG==============
+Timestamp                                 : Sun Dec 21 16:20:01 2026
+Driver Version                            : 560.94
+CUDA Version                              : 12.6
+Attached GPUs                             : 2
+GPU 00000000:01:00.0
+    Product Name                          : NVIDIA GeForce RTX 3060
+GPU 00000000:02:00.0
+    Product Name                          : NVIDIA GeForce GTX 1650
+"""
+
+
+def test_nvidia_driver_parsing_and_gpu_hints():
+    driver = hardware.parse_nvidia_smi(NVIDIA_SMI)
+    assert driver == {'driver': '560.94', 'cuda': '12.6', 'gpus': ['NVIDIA GeForce RTX 3060', 'NVIDIA GeForce GTX 1650']}
+    assert hardware.parse_nvidia_smi('NVIDIA-SMI has failed') is None
+    cpu_build = {'version': '2.16.0+cpu', 'cuda': None, 'hip': None}
+    hint = hardware.gpu_hint(cpu_build, driver, False, 'Windows')
+    assert 'NVIDIA GeForce RTX 3060, NVIDIA GeForce GTX 1650' in hint and '2.16.0+cpu' in hint and 'run.bat --cuda' in hint
+    assert './run.sh --cuda' in hardware.gpu_hint(cpu_build, driver, False, 'Linux')
+    old_driver = hardware.gpu_hint({'version': '2.16.0+cu128', 'cuda': '12.8', 'hip': None}, driver, False, 'Windows')
+    assert 'built for CUDA 12.8' in old_driver and 'only supports CUDA 12.6' in old_driver
+    other = hardware.gpu_hint({'version': '2.16.0+cu126', 'cuda': '12.6', 'hip': None}, driver, False, 'Windows')
+    assert 'could not be initialized' in other
+    assert hardware.gpu_hint(cpu_build, driver, True) is None, 'nothing to explain when CUDA works'
+    assert hardware.gpu_hint(cpu_build, None, False) is None, 'nothing to explain without an NVIDIA driver'
+
+
+def test_cpu_only_build_with_nvidia_gpu_is_explained_everywhere(monkeypatch, tmp_path):
+    monkeypatch.setattr(hardware, 'detect_gpus', lambda: {'cuda': False, 'mps': False, 'devices': []})
+    monkeypatch.setattr(hardware, 'detect_nvidia_driver', lambda: {'driver': '560.94', 'cuda': '12.6', 'gpus': ['NVIDIA GeForce RTX 3060']})
+    monkeypatch.setattr(hardware, 'torch_build', lambda: {'version': '2.16.0+cpu', 'cuda': None, 'hip': None})
+    monkeypatch.setattr(hardware.platform, 'system', lambda: 'Windows')
+    with TestClient(create_app(tmp_path / 'data')) as client:
+        detected = client.get('/api/hardware').json()
+        assert detected['cuda'] is False and detected['torch']['version'] == '2.16.0+cpu'
+        assert detected['nvidia_driver']['gpus'] == ['NVIDIA GeForce RTX 3060']
+        assert 'run.bat --cuda' in detected['hint']
+        state = client.get('/api/state').json()
+        assert any(event['kind'] == 'warning' and event['message'] == detected['hint'] for event in state['events'])
+        assert 'unavailable' not in state['execution'], 'Auto still trains on the CPU without complaint'
+        assert client.patch('/api/settings', json={'device': 'cuda'}).status_code == 200
+        execution = client.get('/api/state').json()['execution']
+        assert execution['unavailable'] and execution['backend'] == 'cpu'
+        assert 'CUDA is not available here' in execution['note'] and 'run.bat --cuda' in execution['note']
+    with TestClient(create_app(tmp_path / 'data')) as client:
+        events = client.get('/api/state').json()['events']
+        assert sum(event['message'] == client.get('/api/hardware').json()['hint'] for event in events) == 1, 'the warning is not repeated on every start'

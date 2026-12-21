@@ -2,6 +2,7 @@
 rem Start Forge on Windows. Double-click this file or run it from a terminal.
 rem The first run creates .venv and installs the dependencies; later runs start immediately.
 rem Options are passed through, e.g.:  run.bat --port 8080
+rem With an NVIDIA GPU, run.bat --cuda installs the CUDA build of PyTorch (see README).
 setlocal
 cd /d "%~dp0"
 

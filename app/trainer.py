@@ -53,6 +53,9 @@ class Trainer:
         self.hardware = Hardware()
         configure_torch(self.plan()['cpu_threads'])
         self.recover()
+        hint = self.hardware.hint
+        if hint and all(event['message'] != hint for event in self.store.events()):
+            self.store.add_event('warning', hint)
 
     def recover(self) -> None:
         state = self.store.training()
@@ -82,7 +85,8 @@ class Trainer:
         except ValueError:
             plan = training_plan(config, self.devices(), 'cpu')
             plan['unavailable'] = True
-            plan['note'] = f"{config['device'].upper()} is not available here. Choose Auto or CPU to start."
+            hint = self.devices().get('hint') if config['device'] == 'cuda' else None
+            plan['note'] = f"{config['device'].upper()} is not available here. Choose Auto or CPU to start." + (f" {hint}" if hint else '')
             return plan
 
     def device(self, requested: str) -> torch.device:

@@ -9,6 +9,7 @@ from __future__ import annotations
 import math
 import os
 import platform
+import shutil
 import subprocess
 import threading
 import time
@@ -245,10 +246,88 @@ def detect_gpus() -> dict[str, Any]:
     return {'cuda': cuda, 'mps': mps, 'devices': devices}
 
 
+def nvidia_smi_path() -> str | None:
+    found = shutil.which('nvidia-smi')
+    if found:
+        return found
+    if platform.system() == 'Windows':
+        # Drivers put nvidia-smi.exe in System32; very old ones used the NVSMI folder.
+        for candidate in (
+            Path(os.environ.get('SystemRoot', r'C:\Windows')) / 'System32' / 'nvidia-smi.exe',
+            Path(os.environ.get('ProgramFiles', r'C:\Program Files')) / 'NVIDIA Corporation' / 'NVSMI' / 'nvidia-smi.exe',
+        ):
+            if candidate.exists():
+                return str(candidate)
+    return None
+
+
+def parse_nvidia_smi(text: str) -> dict[str, Any] | None:
+    """Parse ``nvidia-smi -q``: driver version, newest supported CUDA version, GPU names."""
+    driver: dict[str, Any] = {'driver': None, 'cuda': None, 'gpus': []}
+    for line in text.splitlines():
+        if ':' not in line:
+            continue
+        key, value = line.split(':', 1)
+        key, value = key.strip().lower(), value.strip()
+        if key == 'driver version' and value:
+            driver['driver'] = value
+        elif key == 'cuda version' and value and value[0].isdigit():
+            driver['cuda'] = value
+        elif key == 'product name' and value:
+            driver['gpus'].append(value)
+    return driver if driver['gpus'] or driver['driver'] else None
+
+
+def detect_nvidia_driver() -> dict[str, Any] | None:
+    """Ask the NVIDIA driver about installed GPUs, independently of the PyTorch build."""
+    binary = nvidia_smi_path()
+    if not binary:
+        return None
+    try:
+        result = subprocess.run([binary, '-q'], capture_output=True, text=True, timeout=15, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return parse_nvidia_smi(result.stdout) if result.returncode == 0 else None
+
+
+def torch_build() -> dict[str, Any]:
+    version = getattr(torch, 'version', None)
+    return {'version': str(torch.__version__), 'cuda': getattr(version, 'cuda', None), 'hip': getattr(version, 'hip', None)}
+
+
+def _version_tuple(value: str | None) -> tuple[int, ...] | None:
+    try:
+        return tuple(int(part) for part in str(value).split('.')[:2]) if value else None
+    except ValueError:
+        return None
+
+
+def gpu_hint(build: dict[str, Any], driver: dict[str, Any] | None, cuda_available: bool, system: str | None = None) -> str | None:
+    """Explain why an installed NVIDIA GPU cannot be used, with the command that fixes it."""
+    if cuda_available or not driver:
+        return None
+    system = system or platform.system()
+    gpus = ', '.join(driver.get('gpus') or []) or 'An NVIDIA GPU'
+    command = 'run.bat --cuda' if system == 'Windows' else './run.sh --cuda'
+    if not build.get('cuda'):
+        return (f"{gpus} is installed, but this PyTorch build ({build['version']}) has no CUDA support, so training runs on the CPU. "
+                f"Stop Forge and run {command} to install the CUDA build of PyTorch.")
+    driver_cuda, build_cuda = _version_tuple(driver.get('cuda')), _version_tuple(build.get('cuda'))
+    if driver_cuda and build_cuda and driver_cuda < build_cuda:
+        return (f"PyTorch {build['version']} was built for CUDA {build['cuda']}, but the NVIDIA driver ({driver.get('driver') or 'unknown version'}) "
+                f"only supports CUDA {driver.get('cuda')}. Update the driver at nvidia.com/drivers and restart Forge.")
+    return (f"PyTorch {build['version']} has CUDA {build.get('cuda')} support and {gpus} is installed, but CUDA could not be initialized. "
+            "The GPU may be too old for this PyTorch build or in use by another program; check nvidia-smi and restart Forge.")
+
+
 class Hardware:
     def __init__(self):
         self.cpu = detect_cpu()
         self.gpus = detect_gpus()
+        self.build = torch_build()
+        # Only ask the driver when PyTorch cannot see a GPU: that is the case worth explaining.
+        self.driver = detect_nvidia_driver() if not self.gpus['cuda'] else None
+        self.hint = gpu_hint(self.build, self.driver, self.gpus['cuda'])
         self._lock = threading.Lock()
         self._snapshot: dict[str, Any] | None = None
         self._updated = 0.0
@@ -284,6 +363,7 @@ class Hardware:
                 'cpu_info': self.cpu.copy(), 'memory': memory, 'gpus': devices, 'gpu': selected or mps_info,
                 'gpu_index': selected['index'] if selected else None, 'mps_info': mps_info,
                 'threads': torch.get_num_threads(), 'tier': tier(self.cpu, memory),
+                'torch': self.build, 'nvidia_driver': self.driver, 'hint': self.hint,
             }
             self._updated = time.monotonic()
             return self._snapshot

@@ -105,3 +105,216 @@ def test_install_hints_follow_the_interpreter_that_pip_used(monkeypatch):
     monkeypatch.setattr(launcher, "intel_mac", lambda: True)
     hints = launcher.install_hints("No matching distribution found for torch")
     assert any("Intel" in hint for hint in hints)
+
+
+NVIDIA_SMI = """==============NVSMI LOG==============
+
+Timestamp                                 : Sun Dec 21 16:20:01 2026
+Driver Version                            : 560.94
+CUDA Version                              : 12.6
+
+Attached GPUs                             : 1
+GPU 00000000:01:00.0
+    Product Name                          : NVIDIA GeForce RTX 3060
+    Product Brand                         : GeForce
+"""
+
+
+def listing(*names):
+    return "<html><body>" + "".join(f'<a href="/whl/x/{n.replace("+", "%2B")}#sha256=abc">{n}</a><br>' for n in names) + "</body></html>"
+
+
+def test_launcher_parses_nvidia_smi_output():
+    driver = launcher.parse_nvidia_smi(NVIDIA_SMI)
+    assert driver == {"driver": "560.94", "cuda": "12.6", "gpus": ["NVIDIA GeForce RTX 3060"]}
+    assert launcher.parse_nvidia_smi("nothing useful") is None
+    assert launcher.describe_driver(driver) == "NVIDIA GeForce RTX 3060 (driver 560.94, CUDA 12.6)"
+
+
+def test_installed_torch_is_read_without_importing_it(tmp_path, monkeypatch):
+    monkeypatch.setattr(launcher, "VENV", tmp_path)
+    monkeypatch.setattr(launcher, "WINDOWS", True)
+    assert launcher.installed_torch() is None
+    version_file = tmp_path / "Lib" / "site-packages" / "torch" / "version.py"
+    version_file.parent.mkdir(parents=True)
+    version_file.write_text("from typing import Optional\n__version__ = '2.16.0+cpu'\ndebug = False\ncuda: Optional[str] = None\nhip: Optional[str] = None\n", encoding="utf-8")
+    assert launcher.installed_torch() == {"version": "2.16.0+cpu", "cuda": None}
+    version_file.write_text("__version__ = '2.16.0+cu128'\ncuda: Optional[str] = '12.8'\n", encoding="utf-8")
+    assert launcher.installed_torch() == {"version": "2.16.0+cu128", "cuda": "12.8"}
+    monkeypatch.setattr(launcher, "WINDOWS", False)
+    posix = tmp_path / "lib" / "python3.12" / "site-packages" / "torch" / "version.py"
+    posix.parent.mkdir(parents=True)
+    posix.write_text("__version__ = '2.5.1'\ncuda = '12.4'\n", encoding="utf-8")
+    assert launcher.installed_torch() == {"version": "2.5.1", "cuda": "12.4"}
+
+
+def test_torch_requirement_comes_from_requirements_file(tmp_path, monkeypatch):
+    monkeypatch.setattr(launcher, "REQUIREMENTS", tmp_path / "requirements.txt")
+    (tmp_path / "requirements.txt").write_text("torchvision>=0.20\n# torch==1.0\ntorch>=2.6,<3  # comment\n", encoding="utf-8")
+    assert launcher.torch_requirement() == "torch>=2.6,<3"
+    assert launcher.torch_minimum() == (2, 6)
+    monkeypatch.setattr(launcher, "REQUIREMENTS", tmp_path / "missing.txt")
+    assert launcher.torch_minimum() == (2, 5, 1)
+
+
+def test_newest_torch_in_index_matches_python_and_platform(monkeypatch):
+    page = listing(
+        "torch-2.16.0+cu126-cp312-cp312-win_amd64.whl", "torch-2.9.1+cu126-cp312-cp312-win_amd64.whl",
+        "torch-2.16.0+cu126-cp313-cp313-win_amd64.whl", "torch-2.16.0+cu126-cp314-cp314t-win_amd64.whl",
+        "torch-2.16.0+cu126-cp312-cp312-manylinux_2_28_x86_64.whl", "torchvision-0.21.0+cu126-cp312-cp312-win_amd64.whl",
+    )
+    monkeypatch.setattr(launcher, "fetch", lambda url: (200, page) if url.endswith("/torch/") else (404, ""))
+    monkeypatch.setattr(launcher, "WINDOWS", True)
+    assert launcher.newest_torch_in_index("https://download.pytorch.org/whl/cu126", "3.12.4", "AMD64") == (2, 16, 0)
+    assert launcher.newest_torch_in_index("https://download.pytorch.org/whl/cu126", "3.14.0", "AMD64") is None, "free-threaded wheels do not count"
+    assert launcher.newest_torch_in_index("https://download.pytorch.org/whl/cu126", "3.11.9", "AMD64") is None
+    monkeypatch.setattr(launcher, "WINDOWS", False)
+    monkeypatch.setattr(launcher.platform, "system", lambda: "Linux")
+    assert launcher.newest_torch_in_index("https://download.pytorch.org/whl/cu126", "3.12.4", "x86_64") == (2, 16, 0)
+    assert launcher.newest_torch_in_index("https://download.pytorch.org/whl/cu126", "3.12.4", "aarch64") is None
+    monkeypatch.setattr(launcher, "fetch", lambda url: (0, ""))
+    assert launcher.newest_torch_in_index("https://download.pytorch.org/whl/cu126", "3.12.4", "x86_64") is None
+
+
+def test_find_cuda_index_prefers_builds_the_driver_supports(monkeypatch):
+    pages = {
+        "cu128": listing("torch-2.16.0+cu128-cp312-cp312-win_amd64.whl"),
+        "cu126": listing("torch-2.16.0+cu126-cp312-cp312-win_amd64.whl"),
+        "cu124": listing("torch-2.4.0+cu124-cp312-cp312-win_amd64.whl"),
+    }
+
+    def fake_fetch(url):
+        if url == launcher.TORCH_INDEX_ROOT:
+            return 200, "<a href='cu126/'>cu126</a>"
+        tag = url.rstrip("/").split("/")[-2]
+        return (200, pages[tag]) if tag in pages else (404, "")
+
+    monkeypatch.setattr(launcher, "fetch", fake_fetch)
+    monkeypatch.setattr(launcher, "WINDOWS", True)
+    index, note, retry = launcher.find_cuda_index({"driver": "560.94", "cuda": "12.6", "gpus": ["RTX"]}, "3.12.4", "AMD64")
+    assert index == "https://download.pytorch.org/whl/cu126" and "2.16.0" in note and "CUDA 12.6" in note and not retry
+    index, note, retry = launcher.find_cuda_index({"driver": "571.0", "cuda": "12.8", "gpus": ["RTX"]}, "3.12.4", "AMD64")
+    assert index == "https://download.pytorch.org/whl/cu128"
+    # cu124 only has torch 2.4, below the minimum: fall through to a newer build and warn about the driver.
+    index, note, retry = launcher.find_cuda_index({"driver": "551.0", "cuda": "12.4", "gpus": ["RTX"]}, "3.12.4", "AMD64")
+    assert index == "https://download.pytorch.org/whl/cu126" and "older than this build" in note
+    index, note, retry = launcher.find_cuda_index({"driver": "470.0", "cuda": "11.4", "gpus": ["RTX"]}, "3.12.4", "AMD64")
+    assert index is None and "too old" in note and not retry
+    index, note, retry = launcher.find_cuda_index({"driver": "560.94", "cuda": "12.6", "gpus": ["RTX"]}, "3.15.0", "AMD64")
+    assert index is None and "Python 3.15.0" in note and not retry
+    monkeypatch.setattr(launcher, "fetch", lambda url: (0, ""))
+    index, note, retry = launcher.find_cuda_index({"driver": "560.94", "cuda": "12.6", "gpus": ["RTX"]}, "3.12.4", "AMD64")
+    assert index is None and "Could not reach" in note and retry
+
+
+def test_choose_torch_policy(tmp_path, monkeypatch):
+    import pytest
+
+    index = "https://download.pytorch.org/whl/cu126"
+    calls = {"driver": 0}
+    driver = {"driver": "560.94", "cuda": "12.6", "gpus": ["NVIDIA GeForce RTX 3060"]}
+
+    def fake_driver():
+        calls["driver"] += 1
+        return driver
+
+    monkeypatch.setattr(launcher, "TORCH_STATE", tmp_path / "forge-torch.json")
+    monkeypatch.setattr(launcher, "VENV", tmp_path)
+    monkeypatch.setattr(launcher, "WINDOWS", True)
+    monkeypatch.setattr(launcher.platform, "system", lambda: "Windows")
+    monkeypatch.setattr(launcher, "nvidia_driver", fake_driver)
+    monkeypatch.setattr(launcher, "find_cuda_index", lambda d, v, m=None: (index, "PyTorch 2.16.0 with CUDA 12.6", False))
+    monkeypatch.setattr(launcher, "python_info", lambda python=None: ("3.12.4", 64, "AMD64"))
+    monkeypatch.setattr(launcher, "installed_torch", lambda: None)
+    monkeypatch.setattr(launcher, "interactive", lambda: False)
+    python = tmp_path / "python"
+
+    # Fresh Windows install, NVIDIA driver present, no terminal: default to the CUDA build and remember it.
+    assert launcher.choose_torch(launcher.parse_args([]), python, fresh=True) == (index, True)
+    assert launcher.load_torch_state()["index"] == index
+    # Later requirement changes reuse the remembered index; ordinary starts do nothing.
+    assert launcher.choose_torch(launcher.parse_args([]), python, fresh=True) == (index, False)
+    assert launcher.choose_torch(launcher.parse_args([]), python, fresh=False) == (None, False)
+    assert calls["driver"] == 1
+
+    # An existing CPU-only install is never replaced without asking; the user gets the command instead.
+    launcher.TORCH_STATE.unlink()
+    monkeypatch.setattr(launcher, "installed_torch", lambda: {"version": "2.16.0+cpu", "cuda": None})
+    assert launcher.choose_torch(launcher.parse_args([]), python, fresh=False) == (None, False)
+    assert not launcher.TORCH_STATE.exists()
+    # When the lookup fails because the machine is offline, nothing is remembered either.
+    monkeypatch.setattr(launcher, "interactive", lambda: True)
+    monkeypatch.setattr(launcher, "confirm", lambda question, default=True: True)
+    monkeypatch.setattr(launcher, "find_cuda_index", lambda d, v, m=None: (None, "Could not reach download.pytorch.org", True))
+    assert launcher.choose_torch(launcher.parse_args([]), python, fresh=False) == (None, False)
+    assert not launcher.TORCH_STATE.exists()
+    # No build for this Python: remembered, so the user is not asked on every start.
+    monkeypatch.setattr(launcher, "find_cuda_index", lambda d, v, m=None: (None, "no CUDA build for Python 3.15", False))
+    assert launcher.choose_torch(launcher.parse_args([]), python, fresh=False) == (None, False)
+    assert launcher.load_torch_state()["declined"] is True and "3.15" in launcher.load_torch_state()["reason"]
+    launcher.TORCH_STATE.unlink()
+    monkeypatch.setattr(launcher, "find_cuda_index", lambda d, v, m=None: (index, "PyTorch 2.16.0 with CUDA 12.6", False))
+    # With a terminal the user is asked; accepting upgrades the installed torch, declining is remembered.
+    monkeypatch.setattr(launcher, "interactive", lambda: True)
+    monkeypatch.setattr(launcher, "confirm", lambda question, default=True: True)
+    assert launcher.choose_torch(launcher.parse_args([]), python, fresh=False) == (index, True)
+    launcher.TORCH_STATE.unlink()
+    monkeypatch.setattr(launcher, "confirm", lambda question, default=True: False)
+    assert launcher.choose_torch(launcher.parse_args([]), python, fresh=False) == (None, False)
+    assert launcher.load_torch_state()["declined"] is True
+    before = calls["driver"]
+    assert launcher.choose_torch(launcher.parse_args([]), python, fresh=True) == (None, False)
+    assert calls["driver"] == before, "a declined offer is not repeated"
+
+    # Explicit flags win over everything that was remembered.
+    assert launcher.choose_torch(launcher.parse_args(["--cuda"]), python, fresh=False) == (index, True)
+    assert launcher.load_torch_state()["index"] == index
+    assert launcher.choose_torch(launcher.parse_args(["--no-cuda"]), python, fresh=True) == (None, False)
+    assert launcher.load_torch_state().get("declined") is True
+    assert launcher.choose_torch(launcher.parse_args(["--torch-index", "https://download.pytorch.org/whl/cpu"]), python, fresh=True) == ("https://download.pytorch.org/whl/cpu", True)
+    assert launcher.load_torch_state()["index"] == "https://download.pytorch.org/whl/cpu"
+
+    # --cuda without an NVIDIA driver explains itself instead of downloading anything.
+    monkeypatch.setattr(launcher, "nvidia_driver", lambda: None)
+    with pytest.raises(SystemExit):
+        launcher.choose_torch(launcher.parse_args(["--cuda"]), python, fresh=False)
+
+    # Linux and macOS never get the offer: the PyPI build already has CUDA there, or there is no CUDA at all.
+    monkeypatch.setattr(launcher, "nvidia_driver", fake_driver)
+    launcher.TORCH_STATE.unlink()
+    monkeypatch.setattr(launcher, "WINDOWS", False)
+    monkeypatch.setattr(launcher, "installed_torch", lambda: None)
+    monkeypatch.setattr(launcher.platform, "system", lambda: "Linux")
+    assert launcher.choose_torch(launcher.parse_args([]), python, fresh=True) == (None, False)
+    monkeypatch.setattr(launcher.platform, "system", lambda: "Darwin")
+    assert launcher.choose_torch(launcher.parse_args([]), python, fresh=True) == (None, False)
+
+
+def test_setup_installs_torch_only_when_something_changes(tmp_path, monkeypatch):
+    events = []
+    monkeypatch.setattr(launcher, "INSTALL_LOG", tmp_path / "install.log")
+    monkeypatch.setattr(launcher, "install_torch", lambda python, index, upgrade: events.append(("torch", index, upgrade)))
+    monkeypatch.setattr(launcher, "install_requirements", lambda python: events.append(("requirements",)))
+    monkeypatch.setattr(launcher, "verify_cuda", lambda python: events.append(("verify",)))
+    index = "https://download.pytorch.org/whl/cu126"
+    monkeypatch.setattr(launcher, "choose_torch", lambda args, python, fresh: (index, False) if fresh else (None, False))
+    monkeypatch.setattr(launcher, "requirements_changed", lambda: True)
+    launcher.setup(tmp_path / "python", launcher.parse_args([]))
+    assert events == [("torch", index, False), ("requirements",), ("verify",)]
+    events.clear()
+    monkeypatch.setattr(launcher, "requirements_changed", lambda: False)
+    launcher.setup(tmp_path / "python", launcher.parse_args([]))
+    assert events == [("requirements",)]
+    events.clear()
+    monkeypatch.setattr(launcher, "choose_torch", lambda args, python, fresh: ("https://download.pytorch.org/whl/cpu", True))
+    launcher.setup(tmp_path / "python", launcher.parse_args(["--torch-index", "https://download.pytorch.org/whl/cpu"]))
+    assert events == [("torch", "https://download.pytorch.org/whl/cpu", True), ("requirements",)], "no CUDA verification for a CPU index"
+
+
+def test_parse_args_gpu_flags_are_exclusive():
+    import pytest
+
+    assert launcher.parse_args(["--cuda"]).cuda and not launcher.parse_args(["--cuda"]).no_cuda
+    assert launcher.parse_args(["--torch-index", "https://x"]).torch_index == "https://x"
+    with pytest.raises(SystemExit):
+        launcher.parse_args(["--cuda", "--no-cuda"])
