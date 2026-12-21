@@ -1,0 +1,5 @@
+# Keep launcher scripts runnable regardless of the Git line-ending settings of the machine that cloned the repo.
+*.sh  text eol=lf
+*.py  text eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf

@@ -145,6 +145,17 @@ def cpu_name() -> str:
                 return result.stdout.strip()
         except (OSError, subprocess.TimeoutExpired):
             pass
+    if platform.system() == 'Windows':
+        # platform.processor() only gives "Intel64 Family 6 Model 142 ..."; the
+        # registry holds the marketing name without spawning wmic/PowerShell.
+        try:
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r'HARDWARE\DESCRIPTION\System\CentralProcessor\0') as key:
+                value, _ = winreg.QueryValueEx(key, 'ProcessorNameString')
+            if isinstance(value, str) and value.strip():
+                return ' '.join(value.split())
+        except (ImportError, OSError):
+            pass
     return platform.processor() or platform.machine() or 'CPU'
 
 
