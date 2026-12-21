@@ -4,7 +4,27 @@ Forge is a localhost web app that trains a small language model from **random we
 
 ## Run locally
 
-Requirements: Python **3.10–3.12**, ~5 GB free disk space for the default PyTorch installation, and a CPU supported by PyTorch. No GPU is required: Tiny is designed to run on low-end CPUs, and the app reduces batch/cache sizes and CPU threads when resources are limited. CUDA-compatible NVIDIA/ROCm GPUs and Apple Silicon MPS are detected automatically when supported by the installed PyTorch build.
+Requirements: a 64-bit **Python 3.10–3.15** (3.12 or 3.13 recommended), internet access for the first run, and free disk space for PyTorch: about 1 GB on Windows and macOS, up to 5 GB on Linux where the default PyTorch build bundles CUDA libraries. No GPU is required: Tiny is designed to run on low-end CPUs, and the app reduces batch/cache sizes and CPU threads when resources are limited. CUDA-compatible NVIDIA/ROCm GPUs and Apple Silicon MPS are detected automatically when supported by the installed PyTorch build.
+
+One command does everything on every platform: it creates a private `.venv` next to the code, installs the dependencies into it, and starts the server. Later runs start in seconds. No Node.js or frontend build is required.
+
+### Windows
+
+1. Install Python from [python.org](https://www.python.org/downloads/windows/) and tick **"Add python.exe to PATH"** in the installer (Python from the Microsoft Store works too).
+2. Get the code: `git clone https://github.com/Nischith7102005/llm_trainer_from_scratch.git`, or **Code → Download ZIP** on GitHub and extract it.
+3. Double-click **`run.bat`**, or run it from a terminal in that folder:
+
+   ```powershell
+   cd llm_trainer_from_scratch
+   .\run.bat
+   ```
+
+   `py run.py` (or `python run.py`) does exactly the same. If Windows Defender Firewall asks whether Python may communicate on networks, either answer is fine: `localhost` always works, allowing it only matters for other devices on your network.
+4. Open **http://localhost:3000**. Press `Ctrl+C` in the window to stop (answer `Y` if asked to terminate the batch job).
+
+If anything goes wrong, the launcher prints what to do next; see [Troubleshooting](#troubleshooting) below.
+
+### macOS and Linux
 
 ```bash
 git clone https://github.com/Nischith7102005/llm_trainer_from_scratch.git
@@ -12,35 +32,37 @@ cd llm_trainer_from_scratch
 ./run.sh
 ```
 
-Open **http://localhost:3000**. The first run creates `.venv` and installs dependencies; later runs start immediately. No Node.js or frontend build is required. To stop, press `Ctrl+C`.
+Open **http://localhost:3000**. To stop, press `Ctrl+C`. `python3 run.py` does the same as `./run.sh`, which also works from Git Bash and WSL on Windows. On minimal Debian/Ubuntu systems, install `python3-venv` first if the launcher asks for it.
 
-Windows (PowerShell):
+### Options
+
+```bash
+./run.sh --port 8080                      # Windows: run.bat --port 8080
+./run.sh --host 127.0.0.1 --port 3000
+./run.sh --data-dir /path/to/persistent/workspace
+./run.sh --setup-only                     # install dependencies without starting the server
+./run.sh --no-venv                        # use the current interpreter (e.g. an activated conda env) instead of .venv
+```
+
+The default host is `0.0.0.0` so a development preview can reach it. Use `--host 127.0.0.1` if you only want loopback access. Do not expose this unauthenticated app to the public internet. The API documentation is at **http://localhost:3000/docs**. `HOST`, `PORT`, and `FORGE_DATA_DIR` environment variables set the same options.
+
+### Manual setup
+
+If you prefer to manage the environment yourself, install `requirements.txt` into any Python 3.10–3.15 and start `run.py` with it. `run.py` recognizes the project's own `.venv`; for any other interpreter pass `--no-venv`.
 
 ```powershell
-git clone https://github.com/Nischith7102005/llm_trainer_from_scratch.git
-cd llm_trainer_from_scratch
-py -3 -m venv .venv
+py -m venv .venv                                        # Windows
 .\.venv\Scripts\python -m pip install -r requirements.txt
 .\.venv\Scripts\python run.py
 ```
 
-Manual Linux/macOS setup:
-
 ```bash
-python3 -m venv .venv
+python3 -m venv .venv                                   # macOS / Linux
 .venv/bin/python -m pip install -r requirements.txt
 .venv/bin/python run.py
 ```
 
-Options:
-
-```bash
-./run.sh --port 8080
-./run.sh --host 127.0.0.1 --port 3000
-./run.sh --data-dir /path/to/persistent/workspace
-```
-
-The default host is `0.0.0.0` so a development preview can reach it. Use `--host 127.0.0.1` if you only want loopback access. Do not expose this unauthenticated app to the public internet. The API documentation is at **http://localhost:3000/docs**. On minimal Debian/Ubuntu systems, install `python3-venv` if `python3 -m venv` is unavailable.
+To start over at any time, delete the `.venv` folder and run the launcher again; your data in `workspace/` is untouched. To use an NVIDIA GPU on Windows, where the PyPI PyTorch build is CPU-only, install the CUDA build into the same environment with the pip command from [pytorch.org](https://pytorch.org/get-started/locally/), run as `.\.venv\Scripts\python -m pip install ...`; the launcher keeps it.
 
 ## Use it
 
@@ -99,12 +121,30 @@ Keep this directory to preserve progress. Resetting training removes the current
 
 A tiny model trained from scratch is an educational/experimental model, not a replacement for a large pretrained assistant. It learns byte patterns, not general world knowledge, unless your data and compute are sufficient. Early outputs can be noisy or repetitive. Use substantial, varied data and enough training steps; image-only training is limited by caption quality. The visual encoder is trained jointly with the decoder but is not exported to standard text GGUF.
 
+## Troubleshooting
+
+The launcher checks the Python version and architecture before installing anything and translates the usual pip errors into instructions. The complete pip output of the last install is in `.venv/install.log`.
+
+| What you see | What it means and what to do |
+| --- | --- |
+| `Python was not found; run without arguments to install from the Microsoft Store`, `'py' is not recognized` | Python is not installed or not on `PATH`. Install it from [python.org](https://www.python.org/downloads/windows/) with **"Add python.exe to PATH"** ticked, then open a **new** terminal. |
+| `No matching distribution found for torch`, or pip tries to build `numpy`/`Pillow` and fails with `Microsoft Visual C++ 14.0 or greater is required` | There is no prebuilt PyTorch for this Python: it is newer than PyTorch supports, 32-bit, or Windows on Arm. Install 64-bit Python 3.12 or 3.13 alongside and run `py -3.13 run.py` once; `py -0` lists installed versions. `.venv` remembers the Python it was created with. |
+| `OSError: [WinError 126] ... c10.dll or one of its dependencies` or `DLL load failed` when starting | Windows cannot load PyTorch. Install the [Microsoft Visual C++ Redistributable (x64)](https://aka.ms/vs/17/release/vc_redist.x64.exe) and restart. If it persists, delete `.venv` and run again (an interrupted download can leave PyTorch half installed). |
+| `[WinError 206] The filename or extension is too long` during the install | The folder path is too long for some files inside PyTorch. Move the folder to a short path such as `C:\forge`, or enable long paths once in an administrator PowerShell: `New-ItemProperty -Path HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem -Name LongPathsEnabled -Value 1 -PropertyType DWORD -Force`. |
+| `No Python at 'C:\...\python3xx.dll'` | The Python that created `.venv` was uninstalled or upgraded. The launcher recreates `.venv` automatically; if you started the venv Python by hand, delete the `.venv` folder. |
+| `Access is denied`, `[WinError 5]`, `[WinError 32]`, or an install that hangs | Antivirus, OneDrive/Dropbox sync, or a still-running Forge is holding a file. Close Forge, keep the folder outside synced locations, and run again. |
+| `running scripts is disabled on this system` | PowerShell's execution policy blocks `Activate.ps1`. You never need to activate: use `run.bat` or `.\.venv\Scripts\python run.py`. |
+| Browser cannot open `http://0.0.0.0:3000` | Browsers refuse that address; use **http://localhost:3000**, which the launcher prints. |
+| Windows Defender Firewall prompt | Allow or cancel: `localhost` works either way. Use `--host 127.0.0.1` to avoid the prompt entirely. |
+| `ensurepip is not available` on Debian/Ubuntu | `sudo apt install python3-venv`, then run `./run.sh` again. |
+| `$'\r': command not found` from `./run.sh` | The script was checked out with Windows line endings. `.gitattributes` prevents this; if you edited the file, save it with LF endings or run `python run.py` directly. |
+
 ## Development and tests
 
 ```bash
-python3 -m venv .venv
-.venv/bin/python -m pip install -r requirements-dev.txt
-.venv/bin/python -m pytest -q
+./run.sh --setup-only                                   # Windows: run.bat --setup-only
+.venv/bin/python -m pip install -r requirements-dev.txt  # Windows: .\.venv\Scripts\python -m pip install -r requirements-dev.txt
+.venv/bin/python -m pytest -q                            # Windows: .\.venv\Scripts\python -m pytest -q
 ```
 
-The frontend is plain HTML/CSS/JavaScript served by FastAPI. The Inter font is bundled locally under its OFL license. No frontend build step or external font service is needed.
+Dependencies are declared as compatible ranges in `requirements.txt` rather than exact pins, because exact pins only have prebuilt wheels for a narrow set of Python versions and made installation fail on Windows with a current Python. The frontend is plain HTML/CSS/JavaScript served by FastAPI. The Inter font is bundled locally under its OFL license. No frontend build step or external font service is needed.

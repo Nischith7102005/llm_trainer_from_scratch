@@ -23,6 +23,23 @@ from .model import ForgeModel, IMAGE_TOKENS, export_gguf
 from .store import Store, now
 
 
+def replace_file(source: Path, target: Path, attempts: int = 6) -> None:
+    """Atomically move ``source`` over ``target``.
+
+    On Windows the rename fails with PermissionError while antivirus, search
+    indexing, or a sync client briefly holds the previous file open; those
+    locks clear within a moment, so retry before giving up.
+    """
+    for attempt in range(attempts):
+        try:
+            os.replace(source, target)
+            return
+        except PermissionError:
+            if attempt == attempts - 1:
+                raise
+            time.sleep(0.25 * (attempt + 1))
+
+
 class Trainer:
     def __init__(self, store: Store):
         self.store = store
@@ -149,7 +166,7 @@ class Trainer:
         elif device.type == 'mps' and hasattr(torch.mps, 'get_rng_state'):
             payload['mps_rng_state'] = torch.mps.get_rng_state().cpu()
         torch.save(payload, tmp)
-        os.replace(tmp, self.checkpoint)
+        replace_file(tmp, self.checkpoint)
         self.store.update_meta("training", checkpoint_step=step, checkpoint_at=now())
 
     @staticmethod
