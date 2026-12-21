@@ -1,0 +1,43 @@
+/* Keep the key workflow and export action visible on typical laptop displays. */
+.mobile-scrim { border: 0; padding: 0; }
+.hardware-summary { display: flex; align-items: center; gap: 5px; min-width: 0; margin-top: 6px; color: #8295b0; font-size: 8px; line-height: 1.3; }
+.hardware-summary > .icon { width: 12px; height: 12px; color: var(--lime); }
+.hardware-summary > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+.hardware-summary .text-button { font-size: 8px; }
+.hardware-panel { margin-top: 17px; }
+.hardware-list { margin: 0; display: grid; gap: 8px; }
+.hardware-list > div { display: grid; grid-template-columns: 105px minmax(0, 1fr); gap: 8px; }
+.hardware-list dt { color: #7187a5; font-size: 10px; }
+.hardware-list dd { margin: 0; color: #dce6f4; font-size: 10px; overflow-wrap: anywhere; }
+.hardware-note { color: #8295b0; font-size: 9px; margin: 12px 0 0; line-height: 1.6; }
+@media (max-width: 640px) { .hardware-list > div { grid-template-columns: 88px minmax(0, 1fr); } }
+@media (min-width: 851px) {
+  .main-content { padding-top: 28px; }
+  .page-heading { margin-bottom: 18px; }
+  .page-heading p { margin-top: 5px; }
+  .workflow { margin-bottom: 16px; }
+  .workflow-step { padding-top: 8px; padding-bottom: 8px; }
+  .metrics-grid { margin-bottom: 16px; }
+  .metric-card { padding-top: 12px; padding-bottom: 12px; }
+  .metric-icon { width: 22px; height: 22px; }
+  .metric-sub { margin-top: 3px; }
+  .dashboard-grid { gap: 14px; }
+  .dashboard-grid .panel-head { padding-top: 16px; }
+  .dashboard-grid .panel-body { padding-bottom: 14px; }
+  .dashboard-grid .config-panel .panel-body { padding-top: 11px; padding-bottom: 10px; }
+  .dashboard-grid .segmented button { height: 27px; }
+  .dashboard-grid .fields-grid { margin-top: 8px; gap: 8px; }
+  .dashboard-grid .field-label { margin-bottom: 4px; }
+  .dashboard-grid .field input, .dashboard-grid .field select { height: 30px; }
+  .dashboard-grid .advanced { margin-top: 6px; }
+  .dashboard-grid .training-action { margin-top: 6px; }
+  .dashboard-grid .training-action .button { height: 33px; }
+  .dashboard-grid .training-hint { margin-top: 2px; }
+  .dashboard-grid .drop-zone { min-height: 135px; }
+  .dashboard-grid .dataset-panel .panel-body { padding-top: 11px; }
+  .dashboard-grid .dataset-footer { padding-top: 9px; padding-bottom: 9px; }
+  .dashboard-grid .monitor-panel .panel-body, .dashboard-grid .export-panel .panel-body { padding-top: 11px; }
+  .dashboard-grid .chart { height: 110px; }
+  .dashboard-grid .export-visual { margin-bottom: 9px; }
+  .dashboard-grid .compatibility { margin-top: 9px; }
+}

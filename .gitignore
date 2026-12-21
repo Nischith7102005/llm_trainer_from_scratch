@@ -1,0 +1,12 @@
+.venv/
+venv/
+__pycache__/
+.pytest_cache/
+.arena/
+*.py[cod]
+.env
+.DS_Store
+node_modules/
+workspace/
+!workspace/.gitkeep
+*.log
